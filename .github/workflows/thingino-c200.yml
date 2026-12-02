@@ -1,0 +1,89 @@
+name: Build Thingino Tapo C200 (Realtek)
+
+"on":
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/thingino-c200.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: thingino-c200-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  firmware:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    container:
+      image: debian:forky
+    defaults:
+      run:
+        shell: bash
+    env:
+      BOARD: tplink_tapo_c200_t23n_sc2336p_rtl8188ftv
+      UPSTREAM_SHA: a37b210091526dddf7570351b98443164f8b07dd
+      WORKFLOW: '1'
+      PRISTINE: '1'
+      CCACHE_MAXSIZE: 1G
+    steps:
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends autoconf build-essential bc bison cmake cpio curl ca-certificates ccache dosfstools file flex git make gawk jq lzop m4 mtools p7zip-full parted perl python3 python3-gmpy2 python3-setuptools python3-jsonschema procps rsync tzdata u-boot-tools unzip wget libgmp-dev libncurses-dev swig python3-dev libssl-dev libusb-1.0-0-dev
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Checkout verified upstream revision
+        uses: actions/checkout@v5
+        with:
+          repository: themactep/thingino-firmware
+          ref: a37b210091526dddf7570351b98443164f8b07dd
+          submodules: recursive
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify board and Wi-Fi correction
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$UPSTREAM_SHA"
+          cfg="configs/cameras/$BOARD"
+          jq -e '.gpio.wlan | .pin == 51 and .state == 1 and .boot_state == 0' "$cfg/thingino.json"
+          grep -Fx 'BR2_PACKAGE_WIFI_RTL8188FU=y' "$cfg/${BOARD}_defconfig"
+          grep -Fx 'FLASH_SIZE_MB=8' "$cfg/${BOARD}_defconfig"
+          git submodule status
+          df -h .
+      - name: Build full firmware
+        run: |
+          set -o pipefail
+          make fast 2>&1 | tee "$GITHUB_WORKSPACE/thingino-build.log"
+      - name: Validate full SPI image
+        run: |
+          set -euo pipefail
+          mapfile -t images < <(find output -type f -path '*/images/*' -name "thingino-${BOARD}.bin")
+          test "${#images[@]}" -eq 1
+          fw="${images[0]}"
+          test "$(stat -c %s "$fw")" -eq 8388608
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          cp "$fw" dist/
+          if [ -f "$fw.sha256sum" ]; then
+            expected=$(awk 'NR==1 {print $1}' "$fw.sha256sum")
+            actual=$(sha256sum "$fw" | cut -d ' ' -f1)
+            test "$expected" = "$actual"
+          fi
+          (cd dist && sha256sum "thingino-${BOARD}.bin" > "thingino-${BOARD}.bin.sha256sum" && sha256sum -c "thingino-${BOARD}.bin.sha256sum")
+          printf 'Upstream: %s\nBoard: %s\nFlash: 8388608 bytes\nPhysical camera testing: pending\n' "$UPSTREAM_SHA" "$BOARD" > dist/BUILD-INFO.txt
+      - name: Upload validated SPI firmware
+        uses: actions/upload-artifact@v7.0.0
+        with:
+          name: thingino-c200-realtek-${{ github.run_id }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v7.0.0
+        with:
+          name: thingino-c200-build-log-${{ github.run_id }}
+          path: thingino-build.log
+          if-no-files-found: ignore
+          retention-days: 7
