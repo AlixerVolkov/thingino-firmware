@@ -59,17 +59,45 @@ jobs:
       - name: Validate full SPI image
         run: |
           set -euo pipefail
-          mapfile -t images < <(find output -type f -path '*/images/*' -name "thingino-${BOARD}.bin")
-          test "${#images[@]}" -eq 1
-          fw="${images[0]}"
-          test "$(stat -c %s "$fw")" -eq 8388608
-          mkdir -p "$GITHUB_WORKSPACE/dist"
-          cp "$fw" dist/
+          # The pinned checkout is detached; Thingino writes to output/HEAD.
+          # Use the exact path reported by the successful build, not a global find.
+          imgdir="output/HEAD/${BOARD}-3.10.14-uclibc/images"
+          fw="$imgdir/thingino-${BOARD}.bin"
+          ls -lah "$imgdir"
+          if [ ! -f "$fw" ]; then
+            echo "::error::Full SPI image missing: $fw"
+            exit 1
+          fi
+          size=$(stat -Lc %s "$fw")
+          echo "Full SPI image: $fw ($size bytes)"
+          if [ "$size" -ne 8388608 ]; then
+            echo "::error::Expected 8388608 bytes, found $size"
+            exit 1
+          fi
+          actual=$(sha256sum "$fw" | cut -d ' ' -f1)
+          echo "SHA256: $actual"
           if [ -f "$fw.sha256sum" ]; then
             expected=$(awk 'NR==1 {print $1}' "$fw.sha256sum")
-            actual=$(sha256sum "$fw" | cut -d ' ' -f1)
-            test "$expected" = "$actual"
+            if [ "$expected" != "$actual" ]; then
+              echo "::error::Upstream checksum differs: expected $expected, got $actual"
+              exit 1
+            fi
           fi
+          # Verify the embedded bootloader, kernel and root filesystem against
+          # the independently generated components at the offsets from pack.
+          python3 - "$fw" "$imgdir" <<'PY'
+          import pathlib, sys
+          image = pathlib.Path(sys.argv[1]).read_bytes()
+          directory = pathlib.Path(sys.argv[2])
+          for name, offset in [('u-boot-with-tpl-lzma.bin', 0), ('u-boot-env.bin', 0x50000), ('uImage', 0x70000), ('rootfs.squashfs', 0x200000)]:
+              payload = (directory / name).read_bytes()
+              if not payload or image[offset:offset+len(payload)] != payload:
+                  raise SystemExit(f'Component mismatch: {name} at {offset:#x}')
+              print(f'Validated {name}: {len(payload)} bytes at {offset:#x}')
+          PY
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          cp -L "$fw" dist/
+          cp "$imgdir/${BOARD}.md" dist/PARTITIONS.md
           (cd dist && sha256sum "thingino-${BOARD}.bin" > "thingino-${BOARD}.bin.sha256sum" && sha256sum -c "thingino-${BOARD}.bin.sha256sum")
           printf 'Upstream: %s\nBoard: %s\nFlash: 8388608 bytes\nPhysical camera testing: pending\n' "$UPSTREAM_SHA" "$BOARD" > dist/BUILD-INFO.txt
       - name: Upload validated SPI firmware
