@@ -250,7 +250,7 @@ jobs:
           			rc = mosquitto_tls_set(mosq, "/etc/ha-mqtt-ca.pem", NULL, NULL, NULL, NULL);
           			if (rc != MOSQ_ERR_SUCCESS) return 1;
           		} else {
-          			mosquitto_string_option(mosq, MOSQ_OPT_TLS_USE_OS_CERTS, "1");
+          			mosquitto_int_option(mosq, MOSQ_OPT_TLS_USE_OS_CERTS, 1);
           		}''')
           edit("package/thingino-ha/thingino-ha.mk", '-lmosquitto\n', '-lmosquitto -lmbedx509 -lmbedcrypto\n')
           # Keep a bounded runtime diagnostic without exposing credentials.
