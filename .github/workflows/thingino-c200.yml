@@ -260,6 +260,36 @@ jobs:
           # Only redirect daemon output to volatile log; cap via periodic truncation in daemon loop not added.
           # Preserve existing logging behavior instead of introducing unbounded file growth.
           PY
+      - name: Install resilient single-threaded MQTT publisher
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 --silent --show-error \
+            "https://raw.githubusercontent.com/AlixerVolkov/thingino-firmware/${GITHUB_SHA}/package/thingino-ha/files/ha-mqtt-pubd.c" \
+            -o package/thingino-ha/files/ha-mqtt-pubd.c
+          python3 - <<'PY'
+          from pathlib import Path
+          def replace_one(file, old, new):
+              p = Path(file)
+              source = p.read_text()
+              assert source.count(old) == 1, (file, old, source.count(old))
+              p.write_text(source.replace(old, new))
+          h = "package/thingino-ha/files/"
+          # Only queue to the FIFO when the broker has acknowledged CONNECT.
+          # Otherwise use the known-working one-shot mosquitto_pub fallback.
+          replace_one(h+"ha-common",
+              'if [ -p "$HA_MQTT_PUB_FIFO" ] &&',
+              'if [ -p "$HA_MQTT_PUB_FIFO" ] && [ -f "/run/ha/mqtt-pub.ready" ] &&')
+          # Avoid trusting a stale status marker after a daemon restart.
+          replace_one(h+"ha-daemon",
+              'rm -f "$HA_MQTT_PUB_FIFO"',
+              'rm -f "/run/ha/mqtt-pub.ready" "$HA_MQTT_PUB_FIFO"')
+          c = Path(h+"ha-mqtt-pubd.c").read_text()
+          assert "mosquitto_loop_start" not in c
+          assert "mosquitto_loop(mosq, 100, 1)" in c
+          assert "mosquitto_publish(mosq, &mid, topic" in c
+          assert "mosquitto_int_option(mosq, MOSQ_OPT_TLS_USE_OS_CERTS, 1)" in c
+          assert 'strcmp(argv[1], "--check-ca")' in c
+          PY
       - name: Build full firmware
         run: |
           set -o pipefail
