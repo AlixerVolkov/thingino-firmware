@@ -141,6 +141,125 @@ jobs:
           s = s.replace(old, 'if true; then')
           p.write_text(s)
           PY
+      - name: Add persistent PTZ controls and MQTT CA import
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          def edit(path, old, new):
+              p = Path(path)
+              s = p.read_text()
+              assert s.count(old) == 1, (path, old, s.count(old))
+              p.write_text(s.replace(old, new))
+          m = "package/thingino-motors/files/www/"
+          h = "package/thingino-ha/files/"
+          edit(m+"config-motors.html", '<button type="submit" id="motors_submit"', '''<div class="form-check form-switch mb-2"><input class="form-check-input" type="checkbox" id="invert_x"><label for="invert_x">Invert Pan (X)</label></div>
+          <div class="form-check form-switch mb-2"><input class="form-check-input" type="checkbox" id="invert_y"><label for="invert_y">Invert Tilt (Y)</label></div>
+          <button type="submit" id="motors_submit"''')
+          edit(m+"a/config-motors.js", 'setMotorPins("pan", parseMotorPins(config.gpio_pan));', '''$("#invert_x").checked = config.invert_x === true;
+              $("#invert_y").checked = config.invert_y === true;
+              setMotorPins("pan", parseMotorPins(config.gpio_pan));''')
+          edit(m+"a/config-motors.js", 'params.append("form", "motors");', '''params.append("form", "motors");
+                params.append("invert_x", String($("#invert_x").checked));
+                params.append("invert_y", String($("#invert_y").checked));''')
+          edit(m+"x/json-motors-config.cgi", 'motors_set_value homing "$homing_value"', '''motors_set_value homing "$homing_value"
+          	# Write the persistent delta explicitly, then rebuild the runtime view.
+          	for axis in x y; do
+          		case "$axis" in x) value=$POST_invert_x ;; y) value=$POST_invert_y ;; esac
+          		case "$value" in
+          			true|false) jct /etc/thingino.user.json set "motors.invert_$axis" "$value" >/dev/null 2>&1 || json_error "axis-save-failed" ;;
+          		esac
+          	done
+          	thingino-config merge || json_error "axis-merge-failed"
+          	sync''')
+          edit(h+"config-ha.html", '<p class="form-switch d-none" id="ha_mqtt_tls_skip_verify_row">', '''<div class="mb-3">
+                            <label for="mqtt_ca_file">MQTT CA certificate (PEM)</label>
+                            <input type="file" id="mqtt_ca_file" accept=".pem,.crt,.cer" class="form-control">
+                            <small id="mqtt_ca_status">System CA certificates</small>
+                            <div class="mt-2"><button type="button" class="btn btn-outline-secondary" id="mqtt_ca_upload">Import CA</button>
+                            <button type="button" class="btn btn-outline-secondary" id="mqtt_ca_remove">Use system CA</button></div>
+                            <small>Custom CA applies only to Home Assistant MQTT. Never upload a private key.</small>
+                          </div>
+                          <p class="form-switch d-none" id="ha_mqtt_tls_skip_verify_row">''')
+          edit(h+"config-ha.js", "  loadConfig();\n})();", '''  const caUrl = '/x/json-config-ha.cgi?mqtt_ca=1';
+            async function caRequest(method, body) {
+              const res = await fetch(caUrl, {method, body, cache:'no-store', headers: body ? {'Content-Type':'application/x-pem-file'} : {}});
+              const result = await res.json();
+              if (!res.ok || result.error) throw new Error(result.error?.message || 'CA operation failed');
+              $('#mqtt_ca_status').textContent = result.custom ? 'Custom MQTT CA installed' : 'System CA certificates';
+            }
+            $('#mqtt_ca_upload').addEventListener('click', async () => {
+              const f = $('#mqtt_ca_file').files[0];
+              if (!f || f.size > 16384) return showAlert('danger','Select a PEM CA file (maximum 16 KiB).');
+              try { await caRequest('POST', await f.text()); showAlert('success','CA installed; MQTT restarting.'); }
+              catch(e) { showAlert('danger',e.message); }
+            });
+            $('#mqtt_ca_remove').addEventListener('click', async () => {
+              if (!confirm('Remove custom MQTT CA and use system trust?')) return;
+              try { await caRequest('DELETE'); } catch(e) { showAlert('danger',e.message); }
+            });
+            caRequest('GET').catch(e => showAlert('danger',e.message));
+            loadConfig();
+          })();''')
+          edit(h+"json-config-ha.cgi", 'case "$REQUEST_METHOD" in', '''if [ "$QUERY_STRING" = "mqtt_ca=1" ]; then
+          	ca=/etc/ha-mqtt-ca.pem
+          	case "$REQUEST_METHOD" in
+          		GET) ;;
+          		POST)
+          			case "$CONTENT_LENGTH" in ''|*[!0-9]*) json_error 400 "Invalid length" ;; esac
+          			[ "$CONTENT_LENGTH" -gt 0 ] && [ "$CONTENT_LENGTH" -le 16384 ] || json_error 400 "CA size limit: 16 KiB"
+          			read_body
+          			[ "$(wc -c <"$REQ_FILE")" -eq "$CONTENT_LENGTH" ] || json_error 400 "Incomplete upload"
+          			# Parse certificate and require CA basic constraints before saving.
+          			ha-mqtt-pubd --check-ca "$REQ_FILE" >/dev/null 2>&1 || json_error 400 "Invalid PEM CA certificate"
+          			TMP_FILE=$(mktemp /etc/.ha-ca.XXXXXX) || json_error 500 "Storage unavailable"
+          			cp "$REQ_FILE" "$TMP_FILE" && chmod 644 "$TMP_FILE" && mv "$TMP_FILE" "$ca" || json_error 500 "CA save failed"
+          			sync
+          			/etc/init.d/S93ha restart >/dev/null 2>&1 &
+          			;;
+          		DELETE)
+          			rm -f "$ca" || json_error 500 "CA removal failed"
+          			sync
+          			/etc/init.d/S93ha restart >/dev/null 2>&1 &
+          			;;
+          		*) json_error 405 "Method not allowed" ;;
+          	esac
+          	if [ -s "$ca" ]; then send_json '{"custom":true}'; else send_json '{"custom":false}'; fi
+          fi
+          
+          case "$REQUEST_METHOD" in''')
+          edit(h+"ha-common", '_ha_args="$_ha_args --tls-use-os-certs"', '''if [ -s /etc/ha-mqtt-ca.pem ]; then
+          			_ha_args="$_ha_args --cafile /etc/ha-mqtt-ca.pem"
+          		else
+          			_ha_args="$_ha_args --tls-use-os-certs"
+          		fi''')
+          edit(h+"ha-mqtt-pubd.c", '#include <mosquitto.h>', '#include <mosquitto.h>\n#include <mbedtls/x509_crt.h>')
+          edit(h+"ha-mqtt-pubd.c", 'if (argc < 2) {', '''if (argc == 3 && strcmp(argv[1], "--check-ca") == 0) {
+          		mbedtls_x509_crt chain, *c;
+          		int ok;
+          		mbedtls_x509_crt_init(&chain);
+          		ok = mbedtls_x509_crt_parse_file(&chain, argv[2]) == 0;
+          		for (c = &chain; c && c->raw.len; c = c->next)
+          			if (!c->ca_istrue) ok = 0;
+          		ok = ok && chain.raw.len > 0;
+          		mbedtls_x509_crt_free(&chain);
+          		return ok ? 0 : 1;
+          	}
+          	if (argc < 2) {''')
+          edit(h+"ha-mqtt-pubd.c", 'mosquitto_string_option(mosq, MOSQ_OPT_TLS_USE_OS_CERTS, "1");', '''if (access("/etc/ha-mqtt-ca.pem", R_OK) == 0) {
+          			rc = mosquitto_tls_set(mosq, "/etc/ha-mqtt-ca.pem", NULL, NULL, NULL, NULL);
+          			if (rc != MOSQ_ERR_SUCCESS) return 1;
+          		} else {
+          			mosquitto_string_option(mosq, MOSQ_OPT_TLS_USE_OS_CERTS, "1");
+          		}''')
+          edit("package/thingino-ha/thingino-ha.mk", '-lmosquitto\n', '-lmosquitto -lmbedx509 -lmbedcrypto\n')
+          # Keep a bounded runtime diagnostic without exposing credentials.
+          edit(h+"ha-mqtt-pubd.c", '(void)rc;\n\tmosquitto_loop_start', '''if (rc != MOSQ_ERR_SUCCESS)
+          		fprintf(stderr, "MQTT connect: %s\\n", mosquitto_strerror(rc));
+          	mosquitto_loop_start''')
+          # Only redirect daemon output to volatile log; cap via periodic truncation in daemon loop not added.
+          # Preserve existing logging behavior instead of introducing unbounded file growth.
+          PY
       - name: Build full firmware
         run: |
           set -o pipefail
