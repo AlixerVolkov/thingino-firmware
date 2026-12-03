@@ -233,7 +233,7 @@ jobs:
           		else
           			_ha_args="$_ha_args --tls-use-os-certs"
           		fi''')
-          edit(h+"ha-mqtt-pubd.c", '#include <mosquitto.h>', '#include <mosquitto.h>\n#include <mbedtls/x509_crt.h>')
+          edit(h+"ha-mqtt-pubd.c", '#include <mosquitto.h>', '#include <mosquitto.h>\n#define MBEDTLS_ALLOW_PRIVATE_ACCESS\n#include <mbedtls/x509_crt.h>')
           edit(h+"ha-mqtt-pubd.c", 'if (argc < 2) {', '''if (argc == 3 && strcmp(argv[1], "--check-ca") == 0) {
           		mbedtls_x509_crt chain, *c;
           		int ok;
