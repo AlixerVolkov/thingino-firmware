@@ -52,6 +52,83 @@ jobs:
           grep -Fx 'FLASH_SIZE_MB=8' "$cfg/${BOARD}_defconfig"
           git submodule status
           df -h .
+      - name: Patch Raptor IR-CUT for TMI8152
+        run: |
+          set -euo pipefail
+          cat > package/thingino-raptor/0002-ric-tmi8152.patch <<'PATCH'
+          --- a/ric/ric_json.c
+          +++ b/ric/ric_json.c
+          @@ -370,10 +370,8 @@
+           		int pin = -1, pin2 = -1;
+           		bool alow = false;
+           		if (cJSON_IsNumber(ircut)) {
+          -			if (ircut->valueint == TMI8152_DEV)
+          -				RSS_WARN("gpio.ircut is the tmi8152 motor-driver device (999), "
+          -					 "which ric does not support yet -- IR-cut switching "
+          -					 "stays off");
+          +			if (ircut->valueint == TMI8152_DEV)
+          +				pin = TMI8152_DEV;
+           			else if (valid_gpio(ircut->valueint))
+           				pin = ircut->valueint;
+           			else if (ircut->valueint > GPIO_PIN_MAX)
+          --- a/ric/ric_daynight.c
+          +++ b/ric/ric_daynight.c
+          @@ -333,7 +333,8 @@
+           
+           void ric_gpio_init(ric_state_t *st)
+           {
+          -	gpio_export(st->settings.gpio_ircut);
+          +	if (st->settings.gpio_ircut != 999)
+          +		gpio_export(st->settings.gpio_ircut);
+           	if (st->settings.gpio_ircut2 >= 0)
+           		gpio_export(st->settings.gpio_ircut2);
+           	/* Park each bank off right at export: direction "out" leaves the
+          @@ -386,8 +387,25 @@
+           {
+           	ric_config_t *c = &st->settings;
+           
+          -	if (c->gpio_ircut < 0)
+          -		return -1;
+          +	if (c->gpio_ircut == 999) {
+          +		const char *value = pos == RIC_MODE_NIGHT ? "0" : "1";
+          +		int fd = open("/dev/tmi8152_ir_cut", O_WRONLY);
+          +		if (fd < 0) {
+          +			RSS_WARN("tmi8152 ircut open: %s", strerror(errno));
+          +			return -1;
+          +		}
+          +		ssize_t n = write(fd, value, 1);
+          +		int saved_errno = errno;
+          +		close(fd);
+          +		if (n != 1) {
+          +			RSS_WARN("tmi8152 ircut write: %s", n < 0 ? strerror(saved_errno) : "short write");
+          +			return -1;
+          +		}
+          +		RSS_INFO("tmi8152 ircut: %s", value);
+          +		return 0;
+          +	}
+          +	if (c->gpio_ircut < 0)
+          +		return -1;
+           
+           	if (pos == RIC_MODE_NIGHT) {
+           		if (c->gpio_ircut2 >= 0) {
+          --- a/ric/ric_main.c
+          +++ b/ric/ric_main.c
+          @@ -295,7 +295,7 @@
+           		if (ric_ircut_drive(st, strcmp(val, "night") == 0 ? RIC_MODE_NIGHT : RIC_MODE_DAY) <
+           		    0)
+           			return rss_ctrl_resp_error(resp_buf, resp_buf_size,
+          -						   "no ircut pins configured");
+          +						   "IR-cut drive failed or no pins configured");
+           		RSS_INFO("manual ircut -> %s", val);
+           		cJSON *r = cJSON_CreateObject();
+           		cJSON_AddStringToObject(r, "status", "ok");
+          PATCH
+          tmp=$(mktemp -d)
+          git init -q "$tmp"
+          git -C "$tmp" fetch -q --depth=1 https://github.com/gtxaspec/raptor eea0972f10c1a97e304bea0f87531a4ec8ffb4f0
+          git -C "$tmp" checkout -q FETCH_HEAD
+          git -C "$tmp" apply --check "$GITHUB_WORKSPACE/package/thingino-raptor/0002-ric-tmi8152.patch"
+          rm -rf "$tmp"
       - name: Build full firmware
         run: |
           set -o pipefail
@@ -95,7 +172,7 @@ jobs:
           cp -L "$fw" dist/
           cp "$imgdir/${BOARD}.md" dist/PARTITIONS.md
           (cd dist && sha256sum "thingino-${BOARD}.bin" > "thingino-${BOARD}.bin.sha256sum" && sha256sum -c "thingino-${BOARD}.bin.sha256sum")
-          printf 'Upstream: %s\nBoard: %s\nFlash: 8388608 bytes\nPhysical camera testing: pending\n' "$UPSTREAM_SHA" "$BOARD" > dist/BUILD-INFO.txt
+          printf 'Upstream: %s\nBoard: %s\nFlash: 8388608 bytes\nRaptor patch: TMI8152 IR-CUT (day=1, night=0)\nPhysical camera testing: pending\n' "$UPSTREAM_SHA" "$BOARD" > dist/BUILD-INFO.txt
       - name: Upload validated SPI firmware
         uses: actions/upload-artifact@v7.0.0
         with:
