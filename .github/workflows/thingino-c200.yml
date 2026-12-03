@@ -195,7 +195,7 @@ jobs:
           print(f'RootFS: {len(src)} bytes; used: {used}; limit: {0x540000}')
           PY
           unsquashfs -ll dist/thingino-c200-rootfs.bin > /tmp/c200-rootfs-files.txt
-          for p in var/www/tool-upgrade.html var/www/a/tool-upgrade.js var/www/x/tool-upgrade.cgi sbin/sysupgrade; do
+          for p in var/www/tool-upgrade.html var/www/a/tool-upgrade.js var/www/x/tool-upgrade.cgi usr/sbin/sysupgrade usr/sbin/sysupgrade-stage2 usr/sbin/cfg-backup; do
             grep -E "squashfs-root/${p}( |$)" /tmp/c200-rootfs-files.txt
           done
           (cd dist && sha256sum thingino-c200-rootfs.bin > thingino-c200-rootfs.bin.sha256sum && sha256sum -c thingino-c200-rootfs.bin.sha256sum)
