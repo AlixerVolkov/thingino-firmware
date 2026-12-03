@@ -76,20 +76,16 @@ jobs:
           fi
           actual=$(sha256sum "$fw" | cut -d ' ' -f1)
           echo "SHA256: $actual"
-          if [ -f "$fw.sha256sum" ]; then
-            expected=$(awk 'NR==1 {print $1}' "$fw.sha256sum")
-            if [ "$expected" != "$actual" ]; then
-              echo "::error::Upstream checksum differs: expected $expected, got $actual"
-              exit 1
-            fi
-          fi
+          # Upstream writes two comment lines before the GNU checksum record.
+          # The record names the BIN relative to the images directory.
+          (cd "$imgdir" && sha256sum --check --strict "thingino-${BOARD}.bin.sha256sum")
           # Verify the embedded bootloader, kernel and root filesystem against
           # the independently generated components at the offsets from pack.
           python3 - "$fw" "$imgdir" <<'PY'
           import pathlib, sys
           image = pathlib.Path(sys.argv[1]).read_bytes()
           directory = pathlib.Path(sys.argv[2])
-          for name, offset in [('u-boot-with-tpl-lzma.bin', 0), ('u-boot-env.bin', 0x50000), ('uImage', 0x70000), ('rootfs.squashfs', 0x200000)]:
+          for name, offset in [('u-boot-with-tpl-lzma.bin', 0), ('u-boot-env.bin', 0x50000), ('uImage', 0x70000), ('rootfs.squashfs', 0x200000), ('data.jffs2', 0x740000)]:
               payload = (directory / name).read_bytes()
               if not payload or image[offset:offset+len(payload)] != payload:
                   raise SystemExit(f'Component mismatch: {name} at {offset:#x}')
@@ -107,6 +103,17 @@ jobs:
           path: dist/
           if-no-files-found: error
           retention-days: 30
+      - name: Preserve candidate if validation fails (do not flash)
+        if: failure()
+        uses: actions/upload-artifact@v7.0.0
+        with:
+          name: UNVALIDATED-do-not-flash-${{ github.run_id }}
+          path: |
+            output/HEAD/${{ env.BOARD }}-3.10.14-uclibc/images/thingino-${{ env.BOARD }}.bin
+            output/HEAD/${{ env.BOARD }}-3.10.14-uclibc/images/thingino-${{ env.BOARD }}.bin.sha256sum
+            output/HEAD/${{ env.BOARD }}-3.10.14-uclibc/images/${{ env.BOARD }}.md
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Upload build log
         if: always()
         uses: actions/upload-artifact@v7.0.0
