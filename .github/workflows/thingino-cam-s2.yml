@@ -33,7 +33,7 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - uses: actions/checkout@v5
         with:
-          ref: 5a8c1bbd63c5788f905b6027a5df65030f3ba27d
+          ref: ebdc782cb8402e6f607490c28ef32c6385f023dc
           submodules: recursive
           fetch-depth: 1
           persist-credentials: false
@@ -42,6 +42,7 @@ jobs:
           set -euo pipefail
           cfg="configs/cameras/$BOARD/${BOARD}_defconfig"
           grep -Fx 'FLASH_SIZE_MB=16' "$cfg"
+          grep -Fx 'ROOTFS_PARTITION_KB=5696' "$cfg"
           grep -Fx 'BR2_PACKAGE_WIFI_ATBM6012BX=y' "$cfg"
           grep -Fx 'BR2_SENSOR_1_NAME="sc2336"' "$cfg"
           h=package/thingino-ha/files
@@ -58,15 +59,17 @@ jobs:
       - name: Build candidate firmware
         run: |
           set -o pipefail
-          make fast 2>&1 | tee "$GITHUB_WORKSPACE/thingino-s2-build.log"
+          make fast ROOTFS_PARTITION_KB=5696 2>&1 | tee "$GITHUB_WORKSPACE/thingino-s2-build.log"
       - name: Verify candidate image and packaged files
         run: |
           set -euo pipefail
-          mapfile -t images < <(find -L output -type f -name "thingino-${BOARD}.bin")
+          shopt -s nullglob
+          images=(output/HEAD/"${BOARD}"-*/images/"thingino-${BOARD}.bin")
           test "${#images[@]}" -eq 1
           fw="${images[0]}"
           imgdir="$(dirname "$fw")"
           test "$(stat -Lc %s "$fw")" -eq 16777216
+          cat "$imgdir/${BOARD}.md"
           python3 scripts/validate-cam-s2-layout.py "$imgdir"
           (cd "$imgdir" && sha256sum --check --strict "thingino-${BOARD}.bin.sha256sum")
           unsquashfs -d /tmp/cam-s2-root "$imgdir/rootfs.squashfs" >/dev/null
@@ -77,6 +80,8 @@ jobs:
           grep -Fx '/etc/ha-mqtt-ca.pem' "$root/etc/cfg-backup.list"
           grep -F 'mqtt_ca_file' "$root/var/www/config-ha.html"
           grep -F 'mqtt-publish-failed' "$root/usr/sbin/ha-daemon"
+          grep -F '/live_view/jpeg' "$root/usr/sbin/ha-daemon"
+          grep -F '/live_view/jpeg' "$root/usr/sbin/ha-discovery"
           mkdir -p dist
           cp -L "$fw" dist/
           cp "$imgdir/${BOARD}.md" dist/PARTITIONS.md
