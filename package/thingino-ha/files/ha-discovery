@@ -226,10 +226,10 @@ else
 	ha_clear_disc button snapshot
 fi
 
-# Camera: Live view (periodic base64-encoded JPEG over MQTT)
+# Camera: Live view (periodic raw JPEG over MQTT)
 if ha_entity_enabled live_view; then
 	ha_pub_disc camera live_view \
-		"{\"name\":\"Preview\",\"unique_id\":\"thingino_${HA_CAMERA_ID}_live_view\",\"topic\":\"${ST}/live_view/image\",\"image_encoding\":\"b64\",\"icon\":\"mdi:camera\",\"availability\":${AVAIL_JSON},\"device\":${DEVICE_JSON}}"
+		"{\"name\":\"Preview\",\"unique_id\":\"thingino_${HA_CAMERA_ID}_live_view\",\"topic\":\"${ST}/live_view/jpeg\",\"icon\":\"mdi:camera\",\"availability\":${AVAIL_JSON},\"device\":${DEVICE_JSON}}"
 else
 	ha_clear_disc camera live_view
 fi
