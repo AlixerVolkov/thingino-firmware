@@ -95,6 +95,7 @@ handle_post() {
 	new_device_model=$(jct "$REQ_FILE" get device_model 2>/dev/null)
 	new_discovery_prefix=$(jct "$REQ_FILE" get discovery_prefix 2>/dev/null)
 	new_state_interval=$(jct "$REQ_FILE" get state_interval 2>/dev/null)
+	new_camera_interval=$(jct "$REQ_FILE" get camera_interval 2>/dev/null)
 	new_discovery_interval=$(jct "$REQ_FILE" get discovery_interval 2>/dev/null)
 	new_ota_check_interval=$(jct "$REQ_FILE" get ota_check_interval 2>/dev/null)
 
@@ -122,6 +123,7 @@ handle_post() {
 	new_en_gain=$(jct "$REQ_FILE" get enable_gain 2>/dev/null)
 	new_en_rssi=$(jct "$REQ_FILE" get enable_rssi 2>/dev/null)
 	new_en_snapshot=$(jct "$REQ_FILE" get enable_snapshot 2>/dev/null)
+	new_en_live_view=$(jct "$REQ_FILE" get enable_live_view 2>/dev/null)
 	new_en_reboot=$(jct "$REQ_FILE" get enable_reboot 2>/dev/null)
 	new_en_ota=$(jct "$REQ_FILE" get enable_ota 2>/dev/null)
 
@@ -143,6 +145,10 @@ handle_post() {
 	en_gain=$(normalize_bool "$new_en_gain")
 	en_rssi=$(normalize_bool "$new_en_rssi")
 	en_snapshot=$(normalize_bool "$new_en_snapshot")
+	if [ -z "$new_en_live_view" ] || [ "$new_en_live_view" = null ]; then
+		new_en_live_view=$(jct "$CONFIG_FILE" get "${DOMAIN}.enable_live_view" 2>/dev/null)
+	fi
+	en_live_view=$(normalize_bool "$new_en_live_view")
 	en_reboot=$(normalize_bool "$new_en_reboot")
 	en_ota=$(normalize_bool "$new_en_ota")
 
@@ -155,6 +161,14 @@ handle_post() {
 	mqtt_password=$(strip_json_string "$new_mqtt_password")
 	mqtt_client_id=$(strip_json_string "$new_mqtt_client_id")
 	state_interval=$(strip_json_string "$new_state_interval")
+	camera_interval=$(strip_json_string "$new_camera_interval")
+	if [ -z "$camera_interval" ]; then
+		camera_interval=$(jct "$CONFIG_FILE" get "${DOMAIN}.camera_interval" 2>/dev/null)
+	fi
+	case "$camera_interval" in
+		'' | *[!0-9]*) camera_interval=60 ;;
+	esac
+	if ! [ "$camera_interval" -ge 5 ] 2>/dev/null; then camera_interval=5; fi
 	discovery_interval=$(strip_json_string "$new_discovery_interval")
 	ota_check_interval=$(strip_json_string "$new_ota_check_interval")
 
@@ -179,6 +193,7 @@ handle_post() {
 	jct "$TMP_FILE" set "${DOMAIN}.device_model" "$device_model" >/dev/null 2>&1
 	jct "$TMP_FILE" set "${DOMAIN}.discovery_prefix" "$discovery_prefix" >/dev/null 2>&1
 	jct "$TMP_FILE" set "${DOMAIN}.state_interval" "$state_interval" >/dev/null 2>&1
+	jct "$TMP_FILE" set "${DOMAIN}.camera_interval" "$camera_interval" >/dev/null 2>&1 || json_error 500 "Cannot save camera interval" "500 Internal Server Error"
 	jct "$TMP_FILE" set "${DOMAIN}.discovery_interval" "$discovery_interval" >/dev/null 2>&1
 	jct "$TMP_FILE" set "${DOMAIN}.ota_check_interval" "$ota_check_interval" >/dev/null 2>&1
 	jct "$TMP_FILE" set "${DOMAIN}.mqtt.host" "$mqtt_host" >/dev/null 2>&1
@@ -204,6 +219,7 @@ handle_post() {
 	jct "$TMP_FILE" set "${DOMAIN}.enable_gain" "$en_gain" >/dev/null 2>&1
 	jct "$TMP_FILE" set "${DOMAIN}.enable_rssi" "$en_rssi" >/dev/null 2>&1
 	jct "$TMP_FILE" set "${DOMAIN}.enable_snapshot" "$en_snapshot" >/dev/null 2>&1
+	jct "$TMP_FILE" set "${DOMAIN}.enable_live_view" "$en_live_view" >/dev/null 2>&1 || json_error 500 "Cannot save live view" "500 Internal Server Error"
 	jct "$TMP_FILE" set "${DOMAIN}.enable_reboot" "$en_reboot" >/dev/null 2>&1
 	jct "$TMP_FILE" set "${DOMAIN}.enable_ota" "$en_ota" >/dev/null 2>&1
 
