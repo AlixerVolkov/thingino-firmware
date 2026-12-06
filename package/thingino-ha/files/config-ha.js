@@ -192,6 +192,47 @@
     });
   }
 
+  const caInput = $('#ha_mqtt_ca');
+  const caUpload = $('#ha_mqtt_ca_upload');
+  const caStatus = $('#ha_mqtt_ca_status');
+
+  async function refreshCaStatus() {
+    try {
+      const response = await fetch('/x/json-config-ha.cgi?action=ca', { cache: 'no-store' });
+      if (!response.ok) throw new Error('Certificate status unavailable');
+      const data = await response.json();
+      caStatus.textContent = data.installed ? 'Custom CA installed' : 'Using system CA certificates';
+    } catch (err) {
+      caStatus.textContent = 'Certificate status unavailable';
+    }
+  }
+
+  caUpload.addEventListener('click', async function () {
+    const file = caInput.files[0];
+    if (!file || file.size < 1 || file.size > 16384) {
+      showAlert('danger', 'Select a PEM certificate of at most 16 KiB.');
+      return;
+    }
+    caUpload.disabled = true;
+    try {
+      const response = await fetch('/x/json-config-ha.cgi?action=ca', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: file
+      });
+      const result = await response.json();
+      if (!response.ok || result.error) throw new Error(result.error?.message || 'Certificate import failed');
+      caInput.value = '';
+      await refreshCaStatus();
+      showOverlayMessage('CA certificate installed. MQTT service restarting.', 'success');
+    } catch (err) {
+      showAlert('danger', err.message);
+    } finally {
+      caUpload.disabled = false;
+    }
+  });
+  refreshCaStatus();
+
   mqttSsl.addEventListener('change', updateTlsSkipVerifyState);
   loadConfig();
 })();
