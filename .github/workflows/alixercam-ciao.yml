@@ -71,6 +71,29 @@ jobs:
           f=$(find "$BR2_DL_DIR" -name wireguard-linux-compat-1.0.20220627.tar.xz -type f -print -quit)
           test -n "$f"
           echo "362d412693c8fe82de00283435818d5c5def7f15e2433a07a9fe99d0518f63c0  $f" | sha256sum -c -
+      - name: Validate client-only Mosquitto patch set
+        shell: bash
+        run: |
+          set -euo pipefail
+          BOARD="$BOARD" make defconfig WORKFLOW=1
+          cfg=$(find "$GITHUB_WORKSPACE/output" -name .config -type f -print -quit)
+          test -n "$cfg"
+          grep -E 'THINGINO_MOSQUITTO|THINGINO_HA' "$cfg"
+          grep -qx 'BR2_PACKAGE_THINGINO_MOSQUITTO_20X=y' "$cfg"
+          grep -qx 'BR2_PACKAGE_THINGINO_MOSQUITTO_20X_USE_MBEDTLS=y' "$cfg"
+          if grep -Eq '^BR2_PACKAGE_THINGINO_MOSQUITTO_20X_BROKER(_DYNAMIC_SECURITY_PLUGIN)?=y' "$cfg"; then
+            echo 'Broker enabled; refusing to omit broker patch'; exit 1
+          fi
+          pkg="$GITHUB_WORKSPACE/package/thingino-mosquitto-20x"
+          grep '^diff --git ' "$pkg/0002-broker-mbedtls.patch" | awk '$3 !~ /^c\/src\// || $4 !~ /^i\/src\// {bad=1} END {exit bad}'
+          mv "$pkg/0002-broker-mbedtls.patch" /tmp/0002-broker-mbedtls.patch.disabled
+          scratch=$(mktemp -d)
+          tar -xf "$BR2_DL_DIR/thingino-mosquitto-20x/mosquitto-2.0.23.tar.gz" -C "$scratch" --strip-components=1
+          for p in "$pkg"/*.patch; do
+            echo "Testing $p"
+            patch --batch --forward -p1 -d "$scratch" < "$p"
+          done
+          rm -rf "$scratch"
       - name: Build exact board
         shell: bash
         run: BOARD="$BOARD" make fast WORKFLOW=1
