@@ -102,6 +102,7 @@ handle_post() {
 	new_device_model=$(jct "$REQ_FILE" get device_model 2>/dev/null)
 	new_discovery_prefix=$(jct "$REQ_FILE" get discovery_prefix 2>/dev/null)
 	new_state_interval=$(jct "$REQ_FILE" get state_interval 2>/dev/null)
+	new_camera_interval=$(jct "$REQ_FILE" get camera_interval 2>/dev/null)
 	new_discovery_interval=$(jct "$REQ_FILE" get discovery_interval 2>/dev/null)
 	new_ota_check_interval=$(jct "$REQ_FILE" get ota_check_interval 2>/dev/null)
 
@@ -170,6 +171,9 @@ handle_post() {
 	mqtt_password=$(strip_json_string "$new_mqtt_password")
 	mqtt_client_id=$(strip_json_string "$new_mqtt_client_id")
 	state_interval=$(strip_json_string "$new_state_interval")
+	camera_interval=$(strip_json_string "$new_camera_interval")
+	case "$camera_interval" in ""|null) camera_interval=60 ;; *[!0-9]*) json_error 422 "Invalid live view interval" "422 Unprocessable Entity" ;; esac
+	[ "${#camera_interval}" -le 5 ] && [ "$camera_interval" -ge 5 ] && [ "$camera_interval" -le 86400 ] || json_error 422 "Live view interval must be 5–86400 seconds" "422 Unprocessable Entity"
 	discovery_interval=$(strip_json_string "$new_discovery_interval")
 	ota_check_interval=$(strip_json_string "$new_ota_check_interval")
 
@@ -194,6 +198,7 @@ handle_post() {
 	jct "$TMP_FILE" set "${DOMAIN}.device_model" "$device_model" >/dev/null 2>&1
 	jct "$TMP_FILE" set "${DOMAIN}.discovery_prefix" "$discovery_prefix" >/dev/null 2>&1
 	jct "$TMP_FILE" set "${DOMAIN}.state_interval" "$state_interval" >/dev/null 2>&1
+	jct "$TMP_FILE" set "${DOMAIN}.camera_interval" "$camera_interval" >/dev/null 2>&1 || json_error 500 "Unable to save live view interval"
 	jct "$TMP_FILE" set "${DOMAIN}.discovery_interval" "$discovery_interval" >/dev/null 2>&1
 	jct "$TMP_FILE" set "${DOMAIN}.ota_check_interval" "$ota_check_interval" >/dev/null 2>&1
 	jct "$TMP_FILE" set "${DOMAIN}.mqtt.host" "$mqtt_host" >/dev/null 2>&1
