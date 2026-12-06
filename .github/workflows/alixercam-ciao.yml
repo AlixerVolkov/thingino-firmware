@@ -18,7 +18,7 @@ jobs:
       - name: Install official build dependencies
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends build-essential bc cmake cpio curl ca-certificates file git make gawk jq p7zip-full procps rsync tzdata u-boot-tools unzip wget nodejs
+          apt-get install -y --no-install-recommends build-essential bc cmake cpio curl ca-certificates file git make gawk jq p7zip-full procps rsync tzdata u-boot-tools unzip wget nodejs python3
       - uses: actions/checkout@v5
         with:
           submodules: true
@@ -49,7 +49,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          dir=$(find "$HOME/output" -type f -name "thingino-$BOARD.bin" -printf '%h\n' | head -n1)
+          dir=$(find "$GITHUB_WORKSPACE/output" "$HOME/output" -type f -name "thingino-$BOARD.bin" -printf '%h\n' 2>/dev/null | sed -n '1p' || true)
           test -n "$dir"
           test "$(stat -c%s "$dir/thingino-$BOARD.bin")" = 16777216
           mkdir -p artifacts
