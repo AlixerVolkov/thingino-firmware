@@ -683,7 +683,7 @@ create_config_backup() {
 	if cfg-backup write 2>/dev/null; then
 		echo "Config backup written to /dev/$(get_mtd_dev backup)"
 	else
-		echo_c 160 "Warning: cfg-backup failed (non-fatal)"
+		die "Configuration backup failed; upgrade aborted before firmware flash"
 	fi
 }
 # --- end helpers ---
