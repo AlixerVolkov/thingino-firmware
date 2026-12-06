@@ -61,8 +61,9 @@ jobs:
           echo "dc815cbd9f27db2fa7fcb06390f7ec1d65b5300827f4c1c7402e62ce9cfd5660  $f" | sha256sum -c -
           export GNUPGHOME=$(mktemp -d)
           key=A0D6EEA1DCAE49A635A3B2F0779B22DFB3E717B7
-          curl -fsSL --retry 3 "https://keys.openpgp.org/vks/v1/by-fingerprint/$key" -o "$GNUPGHOME/key.asc"
-          gpg --batch --import "$GNUPGHOME/key.asc"
+          for server in hkps://keys.openpgp.org hkp://keyserver.ubuntu.com:80 hkps://keyserver.ubuntu.com hkp://pgp.mit.edu; do
+            if gpg --batch --keyserver "$server" --keyserver-options timeout=10 --recv-keys "$key"; then break; fi
+          done
           gpg --batch --with-colons --fingerprint "$key" | grep -F "$key"
           curl -fsSL --retry 3 https://mosquitto.org/files/source/mosquitto-2.0.23.tar.gz.asc -o "$GNUPGHOME/source.asc"
           gpg --batch --verify "$GNUPGHOME/source.asc" "$f"
