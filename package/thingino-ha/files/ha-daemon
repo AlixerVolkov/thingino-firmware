@@ -48,7 +48,8 @@ printf '%s\n' "$$" >"${HA_LOCK_DIR}/pid"
 # permanently kill the publish path.
 # ---------------------------------------------------------------------------
 mkdir -p /run/ha
-rm -f "$HA_MQTT_PUB_FIFO"
+rm -f /run/ha/mqtt-pub.ready "$HA_MQTT_PUB_FIFO"
+if [ "$HA_MQTT_SSL" != "true" ]; then
 mkfifo "$HA_MQTT_PUB_FIFO"
 run_pubd() {
 	local delay=2
@@ -60,6 +61,9 @@ run_pubd() {
 }
 run_pubd &
 PUBD_PID=$!
+else
+	PUBD_PID=""
+fi
 
 # ---------------------------------------------------------------------------
 # Clear state cache on startup.
