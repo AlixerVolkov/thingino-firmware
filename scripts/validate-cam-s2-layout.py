@@ -13,7 +13,7 @@ if not all(prefix + expected in report.splitlines() for prefix in ("- Generated:
 image = (directory / ("thingino-" + board + ".bin")).read_bytes()
 assert len(image) == 16 * 1024 * 1024, "Incorrect flash size"
 for name, offset, maximum in [
-    ("u-boot-with-tpl-lzma.bin", 0x000000, 320 * 1024),
+    ("u-boot-lzo-with-spl.bin", 0x000000, 320 * 1024),
     ("u-boot-env.bin", 0x050000, 64 * 1024),
     ("uImage", 0x070000, 1600 * 1024),
     ("rootfs.squashfs", 0x200000, 5696 * 1024),
