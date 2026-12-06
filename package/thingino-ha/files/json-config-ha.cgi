@@ -232,6 +232,53 @@ handle_post() {
 	send_json '{"status":"ok"}'
 }
 
+# Authenticated, bounded CA import. Keep the system CA store untouched.
+if [ "$QUERY_STRING" = "mqtt_ca=1" ]; then
+	ca=/etc/ha-mqtt-ca.pem
+	case "$REQUEST_METHOD" in
+		GET) ;;
+		POST)
+			case "$CONTENT_LENGTH" in ''|*[!0-9]*) json_error 400 "Invalid length" ;; esac
+			[ "$CONTENT_LENGTH" -gt 0 ] && [ "$CONTENT_LENGTH" -le 16384 ] || json_error 400 "CA size limit: 16 KiB"
+			read_body
+			[ "$(wc -c <"$REQ_FILE")" -eq "$CONTENT_LENGTH" ] || json_error 400 "Incomplete upload"
+			grep -q 'PRIVATE KEY' "$REQ_FILE" && json_error 400 "Private keys are not accepted"
+			ha-mqtt-pubd --check-ca "$REQ_FILE" >/dev/null 2>&1 || json_error 400 "Invalid PEM CA certificate"
+			TMP_FILE=$(mktemp /etc/.ha-ca.XXXXXX) || json_error 500 "Storage unavailable"
+			cp "$REQ_FILE" "$TMP_FILE" && chmod 644 "$TMP_FILE" && mv "$TMP_FILE" "$ca" || json_error 500 "CA save failed"
+			# Existing upgrades may restore the old backup list: add CA here too.
+			grep -Fxq "$ca" /etc/cfg-backup.list || printf '%s\n' "$ca" >> /etc/cfg-backup.list || json_error 500 "Unable to update backup list"
+			sync
+			/etc/init.d/S93ha restart </dev/null >/dev/null 2>&1 &
+			;;
+		DELETE)
+			rm -f "$ca" || json_error 500 "CA removal failed"
+			sync
+			/etc/init.d/S93ha restart </dev/null >/dev/null 2>&1 &
+			;;
+		*) json_error 405 "Method not allowed" "405 Method Not Allowed" ;;
+	esac
+	if [ -s "$ca" ]; then send_json '{"custom":true}'; else send_json '{"custom":false}'; fi
+fi
+
+case "$QUERY_STRING" in
+	mqtt_action=test|mqtt_action=discovery)
+		[ "$REQUEST_METHOD" = POST ] || json_error 405 "Method not allowed" "405 Method Not Allowed"
+		. /usr/share/ha-common
+		[ -n "$HA_MQTT_HOST" ] || json_error 422 "Save MQTT host first" "422 Unprocessable Entity"
+		[ "$HA_MQTT_TLS_SKIP_VERIFY" != true ] || json_error 422 "Disable Skip TLS verification before testing" "422 Unprocessable Entity"
+		if [ "$QUERY_STRING" = mqtt_action=test ]; then
+			mpub=$(ha_mpub_cmd "test-$")
+			topic="cameras/$HA_CAMERA_ID/diagnostic"
+			eval "timeout 15 $mpub -q 1 -t $(_sq "$topic") -m test" >/dev/null 2>&1 || json_error 502 "MQTT publish failed: check broker, authentication, CA and permissions" "502 Bad Gateway"
+			send_json '{"status":"ok","qos":1}'
+		fi
+		[ "$(jct /etc/thingino.json get ha.enabled 2>/dev/null)" = true ] || json_error 422 "Enable Home Assistant integration first" "422 Unprocessable Entity"
+		/etc/init.d/S93ha restart </dev/null >/dev/null 2>&1 &
+		send_json '{"status":"restart-requested"}'
+		;;
+esac
+
 case "$REQUEST_METHOD" in
 	GET | "") handle_get ;;
 	POST) handle_post ;;
