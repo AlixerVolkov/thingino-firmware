@@ -41,3 +41,6 @@
 # /etc/telegrambot.json
 # /etc/send2.json
 # /etc/subzeroclaw
+
+# Private MQTT root CA (certificate only)
+/etc/ha-mqtt-ca.pem
