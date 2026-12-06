@@ -126,6 +126,20 @@ if ha_entity_enabled live_view; then
 	esac
 	[ "$CAMERA_INTERVAL" -lt 5 ] && CAMERA_INTERVAL=5
 
+	capture_camera_jpeg() {
+		local output="$1" channel
+		# The shared JPEG encoder may not serve ch1 while ch0 is in use.
+		# Never publish a textual IPC error as an MQTT camera image.
+		for channel in 1 0; do
+			if timeout 10 prudyntctl snapshot -c "$channel" >"$output" 2>/dev/null &&
+				[ "$(xxd -l 3 -p "$output")" = "ffd8ff" ] &&
+				[ "$(tail -c 2 "$output" | xxd -p)" = "ffd9" ]; then
+				return 0
+			fi
+		done
+		return 1
+	}
+
 	run_camera_snapshot() {
 		local mpub snap b64 first=1
 		# The publish command is invariant — build it once, not per iteration
@@ -137,8 +151,7 @@ if ha_entity_enabled live_view; then
 				sleep "$CAMERA_INTERVAL"
 			fi
 			snap=$(mktemp /tmp/ha_snap.XXXXXX) || continue
-			prudyntctl snapshot -c 1 >"$snap" 2>/dev/null
-			if [ -s "$snap" ]; then
+			if capture_camera_jpeg "$snap"; then
 				b64="${snap}.b64"
 				base64 "$snap" | tr -d '\n' >"$b64"
 				eval "$mpub -t 'cameras/${HA_CAMERA_ID}/live_view/image' -f $(_sq "$b64")" 2>/dev/null
