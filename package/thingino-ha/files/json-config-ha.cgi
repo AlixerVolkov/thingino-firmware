@@ -173,7 +173,7 @@ handle_post() {
 	state_interval=$(strip_json_string "$new_state_interval")
 	camera_interval=$(strip_json_string "$new_camera_interval")
 	case "$camera_interval" in ""|null) camera_interval=60 ;; *[!0-9]*) json_error 422 "Invalid live view interval" "422 Unprocessable Entity" ;; esac
-	[ "${#camera_interval}" -le 5 ] && [ "$camera_interval" -ge 5 ] && [ "$camera_interval" -le 86400 ] || json_error 422 "Live view interval must be 5–86400 seconds" "422 Unprocessable Entity"
+	[ "${#camera_interval}" -le 5 ] && [ "$camera_interval" -ge 30 ] && [ "$camera_interval" -le 86400 ] || json_error 422 "Live view interval must be 30–86400 seconds" "422 Unprocessable Entity"
 	discovery_interval=$(strip_json_string "$new_discovery_interval")
 	ota_check_interval=$(strip_json_string "$new_ota_check_interval")
 
