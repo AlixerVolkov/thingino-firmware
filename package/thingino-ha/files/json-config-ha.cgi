@@ -215,6 +215,41 @@ handle_post() {
 	send_json '{"status":"ok"}'
 }
 
+handle_ca_upload() {
+	local length="${CONTENT_LENGTH:-0}" actual
+	case "$length" in
+		'' | *[!0-9]*) json_error 411 "Invalid certificate length" "411 Length Required" ;;
+	esac
+	[ "$length" -gt 0 ] && [ "$length" -le 16384 ] ||
+		json_error 413 "Certificate must be between 1 and 16384 bytes" "413 Payload Too Large"
+	umask 077
+	REQ_FILE=$(mktemp /etc/.ha-ca.XXXXXX) || json_error 500 "Cannot allocate certificate" "500 Internal Server Error"
+	dd bs=1 count="$length" of="$REQ_FILE" 2>/dev/null || json_error 400 "Upload failed"
+	actual=$(wc -c <"$REQ_FILE" | tr -d ' ')
+	[ "$actual" = "$length" ] || json_error 400 "Incomplete certificate"
+	# Accept one or more certificate blocks, never private keys.
+	if ! awk '{ sub(/\r$/, ""); if ($0 == "-----BEGIN CERTIFICATE-----" && !inside) { inside=1; body=0; next } if ($0 == "-----END CERTIFICATE-----" && inside && body) { inside=0; count++; next } if (inside && $0 ~ /^[A-Za-z0-9+\/=]+$/) { body=1; next } if (!inside && $0 ~ /^[[:space:]]*$/) next; bad=1 } END { exit (bad || inside || !count) }' "$REQ_FILE"; then
+		json_error 422 "Expected a PEM certificate or CA bundle" "422 Unprocessable Entity"
+	fi
+	# The original TLS client performs cryptographic validation during connection.
+	if command -v openssl >/dev/null 2>&1; then
+		openssl crl2pkcs7 -nocrl -certfile "$REQ_FILE" -out /dev/null 2>/dev/null ||
+			json_error 422 "Invalid X.509 certificate" "422 Unprocessable Entity"
+	fi
+	mv -f "$REQ_FILE" /etc/ha-mqtt-ca.pem || json_error 500 "Cannot install certificate" "500 Internal Server Error"
+	REQ_FILE=""
+	/etc/init.d/S93ha restart >/dev/null 2>&1 &
+	send_json '{"status":"ok"}'
+}
+
+if [ "$QUERY_STRING" = "action=ca" ]; then
+	case "$REQUEST_METHOD" in
+		GET) if [ -s /etc/ha-mqtt-ca.pem ]; then send_json '{"installed":true}'; else send_json '{"installed":false}'; fi ;;
+		POST) handle_ca_upload ;;
+		*) json_error 405 "Method not allowed" "405 Method Not Allowed" ;;
+	esac
+fi
+
 case "$REQUEST_METHOD" in
 	GET | "") handle_get ;;
 	POST) handle_post ;;
