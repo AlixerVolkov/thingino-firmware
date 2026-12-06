@@ -193,5 +193,45 @@
   }
 
   mqttSsl.addEventListener('change', updateTlsSkipVerifyState);
+  const caUrl = '/x/json-config-ha.cgi?mqtt_ca=1';
+  async function mqttAction(action, method, body) {
+    const url = action === 'ca' ? caUrl : '/x/json-config-ha.cgi?mqtt_action=' + action;
+    const res = await fetch(url, {method, body, cache:'no-store', headers: body ? {'Content-Type':'application/x-pem-file'} : {}});
+    const result = await res.json();
+    if (!res.ok || result.error) throw new Error(result.error?.message || 'MQTT operation failed');
+    if (action === 'ca') $('#mqtt_ca_status').textContent = result.custom ? 'Custom MQTT CA installed' : 'System CA certificates';
+    return result;
+  }
+  async function withMqttButton(button, fn) {
+    button.disabled = true;
+    try { await fn(); } catch(e) { $('#mqtt_diag').textContent = e.message; showAlert('danger', e.message); }
+    finally { button.disabled = false; }
+  }
+  $('#mqtt_ca_upload').addEventListener('click', function () {
+    withMqttButton(this, async () => {
+      const f = $('#mqtt_ca_file').files[0];
+      if (!f || f.size > 16384) throw new Error('Select a PEM CA file (maximum 16 KiB).');
+      await mqttAction('ca', 'POST', await f.text());
+      $('#mqtt_diag').textContent = 'CA saved. Test saved MQTT settings after the service restarts.';
+    });
+  });
+  $('#mqtt_ca_remove').addEventListener('click', function () {
+    if (!confirm('Remove custom MQTT CA and use system trust?')) return;
+    withMqttButton(this, async () => { await mqttAction('ca','DELETE'); $('#mqtt_diag').textContent = 'System trust selected.'; });
+  });
+  $('#mqtt_test').addEventListener('click', function () {
+    withMqttButton(this, async () => {
+      $('#mqtt_diag').textContent = 'Testing saved settings...';
+      await mqttAction('test','POST');
+      $('#mqtt_diag').textContent = 'MQTT publish acknowledged by broker (QoS 1).';
+    });
+  });
+  $('#mqtt_discovery').addEventListener('click', function () {
+    withMqttButton(this, async () => {
+      await mqttAction('discovery','POST');
+      $('#mqtt_diag').textContent = 'Service restart requested; check Home Assistant for refreshed entities.';
+    });
+  });
+  mqttAction('ca','GET').catch(e => { $('#mqtt_ca_status').textContent = e.message; });
   loadConfig();
 })();
