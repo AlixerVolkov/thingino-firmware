@@ -39,3 +39,4 @@
 # /etc/telegrambot.json
 # /etc/send2.json
 # /etc/subzeroclaw
+/etc/ha-mqtt-ca.pem
