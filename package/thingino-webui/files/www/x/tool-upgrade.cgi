@@ -292,42 +292,31 @@ handle_ota_command() {
 }
 
 save_upload_payload() {
-	local boundary tmpfile
-	if [ -z "$CONTENT_TYPE" ]; then
-		json_error 400 "Missing Content-Type header for upload."
-	fi
-	case "$CONTENT_TYPE" in
-		multipart/form-data*)
-			boundary=$(printf '%s' "$CONTENT_TYPE" | sed -n 's/.*boundary=//p')
-			boundary=${boundary%%;*}
-			boundary=${boundary%\"}
-			boundary=${boundary#\"}
-			[ -n "$boundary" ] || json_error 400 "Unable to determine multipart boundary."
-			;;
-		*)
-			json_error 415 "Unsupported Content-Type for firmware upload."
-			;;
-	esac
-	local length="${CONTENT_LENGTH:-0}"
+	local length="${CONTENT_LENGTH:-0}" actual limit tmpfile
 	case "$length" in
 		'' | *[!0-9]*) json_error 411 "Invalid Content-Length." ;;
 	esac
-	if [ "$length" -le 0 ] 2>/dev/null; then
-		json_error 411 "Empty upload payload."
-	fi
-	tmpfile=$(mktemp /tmp/fwupload.XXXXXX) || json_error 500 "Unable to allocate temporary file."
-	if ! dd bs=1 count="$length" of="$tmpfile" 2>/dev/null; then
+	limit=$(awk '$4 == "\"all\"" {print $2; exit}' /proc/mtd)
+	[ -n "$limit" ] || json_error 500 "Cannot determine flash size."
+	limit=$((0x$limit))
+	[ "$length" -gt 0 ] && [ "$length" -le "$limit" ] ||
+		json_error 413 "Invalid firmware size."
+	umask 077
+	rm -f "$UPLOAD_TARGET"
+	tmpfile=$(mktemp /tmp/fwupload.XXXXXX) || json_error 500 "Cannot allocate upload file."
+	if ! dd bs=4096 of="$tmpfile" 2>/dev/null; then
 		rm -f "$tmpfile"
-		json_error 500 "Failed to buffer upload payload."
+		json_error 500 "Failed to write firmware upload."
 	fi
-	local trailer
-	trailer=$(printf -- '--%s--' "$boundary" | wc -c)
-	awk -v RS='\r\n\r\n' 'NR==2 { printf "%s", $0 }' "$tmpfile" | head -c -"$trailer" >"$UPLOAD_TARGET"
-	local status=$?
-	rm -f "$tmpfile"
-	if [ $status -ne 0 ] || [ ! -s "$UPLOAD_TARGET" ]; then
-		json_error 500 "Failed to extract firmware file."
+	actual=$(file_size_bytes "$tmpfile")
+	if [ "$actual" != "$length" ]; then
+		rm -f "$tmpfile"
+		json_error 400 "Incomplete firmware upload."
 	fi
+	mv -f "$tmpfile" "$UPLOAD_TARGET" || {
+		rm -f "$tmpfile"
+		json_error 500 "Cannot finalize firmware upload."
+	}
 }
 
 handle_firmware_upload() {
@@ -355,7 +344,7 @@ case "${REQUEST_METHOD:-GET}" in
 		;;
 	POST)
 		case "${CONTENT_TYPE:-}" in
-			multipart/form-data*)
+			application/octet-stream)
 				handle_firmware_upload
 				;;
 			*)
