@@ -48,7 +48,8 @@ printf '%s\n' "$$" >"${HA_LOCK_DIR}/pid"
 # permanently kill the publish path.
 # ---------------------------------------------------------------------------
 mkdir -p /run/ha
-rm -f "$HA_MQTT_PUB_FIFO"
+rm -f /run/ha/mqtt-pub.ready "$HA_MQTT_PUB_FIFO"
+if [ "$HA_MQTT_SSL" != "true" ]; then
 mkfifo "$HA_MQTT_PUB_FIFO"
 run_pubd() {
 	local delay=2
@@ -60,6 +61,9 @@ run_pubd() {
 }
 run_pubd &
 PUBD_PID=$!
+else
+	PUBD_PID=""
+fi
 
 # ---------------------------------------------------------------------------
 # Clear state cache on startup.
@@ -115,7 +119,7 @@ ha-state force
 
 # ---------------------------------------------------------------------------
 # Camera snapshot publisher (background loop)
-# Captures a JPEG snapshot, base64-encodes it, and publishes over MQTT.
+# Captures a bounded JPEG snapshot using Prudynt and publishes over MQTT.
 # First snapshot is published immediately so HA shows an image right away.
 # Subsequent publishes happen at camera_interval (default 60s, min 5s).
 # ---------------------------------------------------------------------------
@@ -124,25 +128,41 @@ if ha_entity_enabled live_view; then
 	case "$CAMERA_INTERVAL" in
 		'' | *[!0-9]*) CAMERA_INTERVAL=60 ;;
 	esac
-	[ "$CAMERA_INTERVAL" -lt 5 ] && CAMERA_INTERVAL=5
+	[ "$CAMERA_INTERVAL" -lt 30 ] && CAMERA_INTERVAL=30
 
 	run_camera_snapshot() {
-		local mpub snap b64 first=1
-		# The publish command is invariant — build it once, not per iteration
-		mpub=$(ha_mpub_cmd camera)
+		local mpub snap headroom size delay="$CAMERA_INTERVAL"
+		mpub=$(ha_mpub_cmd "camera-$$")
 		while true; do
-			if [ "$first" = "1" ]; then
-				first=0
-			else
-				sleep "$CAMERA_INTERVAL"
+			# Wait after boot and back off after a failed capture or publish.
+			sleep "$delay"
+			delay="$CAMERA_INTERVAL"
+			# Older kernels lack MemAvailable. This estimate is intentionally
+			# conservative and is only a guard, not a memory guarantee.
+			headroom=$(awk '/^MemAvailable:/ {a=$2} /^MemFree:/ {f=$2} /^Buffers:/ {b=$2} /^Cached:/ {c=$2} /^Shmem:/ {s=$2} END {print (a>0?a:f+b+c-s)+0}' /proc/meminfo)
+			if [ "${headroom:-0}" -lt 8192 ]; then
+				logger -t ha-preview "Skipped snapshot: low estimated memory"
+				delay=300
+				continue
 			fi
 			snap=$(mktemp /tmp/ha_snap.XXXXXX) || continue
-			prudyntctl snapshot -c 1 >"$snap" 2>/dev/null
-			if [ -s "$snap" ]; then
-				b64="${snap}.b64"
-				base64 "$snap" | tr -d '\n' >"$b64"
-				eval "$mpub -t 'cameras/${HA_CAMERA_ID}/live_view/image' -f $(_sq "$b64")" 2>/dev/null
-				rm -f "$b64"
+			if ! (ulimit -f 1024; timeout -k 2 5 prudyntctl snapshot -c 1) >"$snap" 2>/dev/null; then
+				logger -t ha-preview "Snapshot failed or timed out; backing off"
+				rm -f "$snap"
+				delay=300
+				continue
+			fi
+			size=$(wc -c <"$snap")
+			if [ "$size" -lt 4 ] || [ "$size" -gt 524288 ] || [ "$(od -An -tx1 -N2 "$snap" | tr -d ' \n')" != ffd8 ]; then
+				logger -t ha-preview "Invalid or oversized JPEG; backing off"
+				rm -f "$snap"
+				delay=300
+				continue
+			fi
+			# MQTT camera accepts raw JPEG; no second base64 buffer.
+			if ! eval "timeout -k 2 10 $mpub -q 1 -t 'cameras/${HA_CAMERA_ID}/live_view/jpeg' -f $(_sq "$snap")" >/dev/null 2>&1; then
+				logger -t ha-preview "MQTT image publish failed; backing off"
+				delay=300
 			fi
 			rm -f "$snap"
 		done
@@ -201,8 +221,15 @@ elapsed=0
 while true; do
 	sleep "$STATE_INTERVAL"
 	elapsed=$((elapsed + STATE_INTERVAL))
-	# No "force" argument: only publishes entities that changed since last poll.
-	ha-state
+	# Retry discovery and all states after a failed direct publication.
+	if [ -f /run/ha/mqtt-publish-failed ]; then
+		rm -f /run/ha/mqtt-publish-failed
+		ha_state_cache_clear
+		ha-discovery
+		ha-state force
+	else
+		ha-state
+	fi
 	if [ "$elapsed" -ge "$DISC_INTERVAL" ]; then
 		ha-discovery
 		elapsed=0
