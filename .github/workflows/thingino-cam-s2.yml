@@ -33,7 +33,7 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - uses: actions/checkout@v5
         with:
-          ref: 7b78206e457a449d1a736acc8ccdab3082c8d5ec
+          ref: 5a8c1bbd63c5788f905b6027a5df65030f3ba27d
           submodules: recursive
           fetch-depth: 1
           persist-credentials: false
@@ -47,6 +47,7 @@ jobs:
           h=package/thingino-ha/files
           for p in ha-common ha-daemon json-config-ha.cgi S93ha; do sh -n "$h/$p"; done
           node --check "$h/config-ha.js"
+          python3 scripts/test-ha-preview.py
           grep -Fx '/etc/ha-mqtt-ca.pem' overlay/etc/cfg-backup.list
           grep -F 'HA_MQTT_SSL" != "true"' "$h/ha-common"
           grep -F 'HA_MQTT_SSL" != "true"' "$h/ha-daemon"
@@ -66,6 +67,7 @@ jobs:
           fw="${images[0]}"
           imgdir="$(dirname "$fw")"
           test "$(stat -Lc %s "$fw")" -eq 16777216
+          python3 scripts/validate-cam-s2-layout.py "$imgdir"
           (cd "$imgdir" && sha256sum --check --strict "thingino-${BOARD}.bin.sha256sum")
           unsquashfs -d /tmp/cam-s2-root "$imgdir/rootfs.squashfs" >/dev/null
           root=/tmp/cam-s2-root
