@@ -316,6 +316,11 @@ _ha_pub_exec() {
 		eval "timeout 15 $mpub -q 1 -t $(_sq "$topic") -f $(_sq "$tmpfile")" 2>/dev/null
 	fi
 	rc=$?
+	if [ "$rc" -ne 0 ]; then
+		mkdir -p /run/ha
+		touch /run/ha/mqtt-publish-failed
+		logger -t ha-mqtt "Direct MQTT publish failed (exit $rc)"
+	fi
 	rm -f "$tmpfile"
 	return $rc
 }
