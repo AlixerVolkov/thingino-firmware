@@ -7,7 +7,7 @@ THINGINO_HA_DEPENDENCIES = thingino-core thingino-mosquitto-20x
 # installs to both staging and target.
 define THINGINO_HA_BUILD_CMDS
 	$(TARGET_CC) $(TARGET_CFLAGS) -o $(@D)/ha-mqtt-pubd \
-		$(@D)/ha-mqtt-pubd.c $(TARGET_LDFLAGS) -lmosquitto
+		$(@D)/ha-mqtt-pubd.c $(TARGET_LDFLAGS) -lmosquitto -lmbedx509 -lmbedcrypto
 endef
 
 define THINGINO_HA_INSTALL_TARGET_CMDS
