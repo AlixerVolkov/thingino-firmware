@@ -1,0 +1,64 @@
+name: AlixerCam Ciao CAM-S2
+on:
+  push:
+    branches: ['alixer/cam-s2-original-ciao']
+    paths: ['.github/workflows/alixercam-ciao.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    env:
+      BOARD: sonoff_s2_t23n_sc2336_atbm6012bx
+      BR2_DL_DIR: /root/dl
+      FORCE_UNSAFE_CONFIGURE: '1'
+    steps:
+      - name: Install official build dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential bc cmake cpio curl ca-certificates file git make gawk jq p7zip-full procps rsync tzdata u-boot-tools unzip wget nodejs
+      - uses: actions/checkout@v5
+        with:
+          submodules: true
+          fetch-depth: 0
+      - name: Verify source and syntax
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git merge-base --is-ancestor 7d4a2a1f13d4dad590e2ec5e7f206aeee06db12e HEAD
+          git diff --name-only 7d4a2a1f13d4dad590e2ec5e7f206aeee06db12e HEAD | tee /tmp/changed
+          while IFS= read -r p; do
+            case "$p" in
+              package/thingino-ha/*|package/thingino-webui/*|package/thingino-sysupgrade/files/sysupgrade|overlay/etc/cfg-backup.list|.github/workflows/alixercam-ciao.yml) ;;
+              *) echo "Unexpected change: $p"; exit 1 ;;
+            esac
+          done </tmp/changed
+          sh -n package/thingino-ha/files/ha-common
+          sh -n package/thingino-ha/files/json-config-ha.cgi
+          sh -n package/thingino-webui/files/www/x/tool-upgrade.cgi
+          sh -n package/thingino-sysupgrade/files/sysupgrade
+          node --check package/thingino-ha/files/config-ha.js
+          node --check package/thingino-webui/files/www/a/tool-upgrade.js
+      - name: Build exact board
+        shell: bash
+        run: BOARD="$BOARD" make fast WORKFLOW=1
+      - name: Validate artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir=$(find "$HOME/output" -type f -name "thingino-$BOARD.bin" -printf '%h\n' | head -n1)
+          test -n "$dir"
+          test "$(stat -c%s "$dir/thingino-$BOARD.bin")" = 16777216
+          mkdir -p artifacts
+          cp "$dir/thingino-$BOARD.bin" artifacts/
+          if [ -f "$dir/thingino-$BOARD-update.bin" ]; then cp "$dir/thingino-$BOARD-update.bin" artifacts/; fi
+          git rev-parse HEAD > artifacts/commit.txt
+          (cd artifacts && sha256sum *.bin > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: alixercam-ciao-cam-s2
+          path: artifacts/
+          if-no-files-found: error
