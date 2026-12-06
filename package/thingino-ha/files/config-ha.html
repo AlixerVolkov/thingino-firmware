@@ -63,6 +63,14 @@
                   <input type="checkbox" id="ha_mqtt_use_ssl" class="form-check-input" role="switch">
                   <label for="ha_mqtt_use_ssl" class="form-check-label">Use SSL/TLS</label>
                 </p>
+                <p>
+                  <label for="ha_mqtt_ca">MQTT CA certificate (PEM)</label>
+                  <input type="file" id="ha_mqtt_ca" class="form-control" accept=".pem,.crt,.cer">
+                  <small id="ha_mqtt_ca_status" class="form-text text-secondary">Checking certificate...</small>
+                </p>
+                <p>
+                  <button type="button" class="btn btn-outline-secondary" id="ha_mqtt_ca_upload">Import CA certificate</button>
+                </p>
                 <p class="form-switch d-none" id="ha_mqtt_tls_skip_verify_row">
                   <input type="checkbox" id="ha_mqtt_tls_skip_verify" class="form-check-input" role="switch">
                   <label for="ha_mqtt_tls_skip_verify" class="form-check-label">Skip TLS certificate verification</label>
