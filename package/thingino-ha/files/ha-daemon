@@ -205,8 +205,15 @@ elapsed=0
 while true; do
 	sleep "$STATE_INTERVAL"
 	elapsed=$((elapsed + STATE_INTERVAL))
-	# No "force" argument: only publishes entities that changed since last poll.
-	ha-state
+	# Retry discovery and all states after a failed direct publication.
+	if [ -f /run/ha/mqtt-publish-failed ]; then
+		rm -f /run/ha/mqtt-publish-failed
+		ha_state_cache_clear
+		ha-discovery
+		ha-state force
+	else
+		ha-state
+	fi
 	if [ "$elapsed" -ge "$DISC_INTERVAL" ]; then
 		ha-discovery
 		elapsed=0
