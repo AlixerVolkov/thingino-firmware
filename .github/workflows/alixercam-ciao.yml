@@ -42,6 +42,26 @@ jobs:
           sh -n package/thingino-sysupgrade/files/sysupgrade
           node --check package/thingino-ha/files/config-ha.js
           node --check package/thingino-webui/files/www/a/tool-upgrade.js
+      - name: Restore official Thingino source cache
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/dl-cache "$BR2_DL_DIR"
+          for n in 001 002 003 004 005 006 007 008; do
+            curl --fail --location --retry 4 --connect-timeout 20 \
+              "https://github.com/themactep/thingino-firmware/releases/download/update_cache/buildroot-dl-cache.zip.$n" \
+              -o "/tmp/dl-cache/buildroot-dl-cache.zip.$n"
+          done
+          7z x /tmp/dl-cache/buildroot-dl-cache.zip.001 -o/tmp/dl-cache/extracted -y
+          test -d /tmp/dl-cache/extracted/dl
+          cp -a /tmp/dl-cache/extracted/dl/. "$BR2_DL_DIR/"
+          rm -rf /tmp/dl-cache
+          f=$(find "$BR2_DL_DIR" -name mosquitto-2.0.23.tar.gz -type f -print -quit)
+          test -n "$f"
+          echo "47d66fc98d9f8714bdc700dfe690dbe80c9fbe93c00a21b04dc61d00e1667b34  $f" | sha256sum -c -
+          f=$(find "$BR2_DL_DIR" -name wireguard-linux-compat-1.0.20220627.tar.xz -type f -print -quit)
+          test -n "$f"
+          echo "362d412693c8fe82de00283435818d5c5def7f15e2433a07a9fe99d0518f63c0  $f" | sha256sum -c -
       - name: Build exact board
         shell: bash
         run: BOARD="$BOARD" make fast WORKFLOW=1
