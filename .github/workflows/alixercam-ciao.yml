@@ -18,7 +18,7 @@ jobs:
       - name: Install official build dependencies
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends build-essential bc cmake cpio curl ca-certificates file git make gawk jq p7zip-full procps rsync tzdata u-boot-tools unzip wget nodejs python3
+          apt-get install -y --no-install-recommends build-essential bc cmake cpio curl ca-certificates file git make gawk jq p7zip-full procps rsync tzdata u-boot-tools unzip wget nodejs python3 gnupg
       - uses: actions/checkout@v5
         with:
           submodules: true
@@ -32,7 +32,7 @@ jobs:
           git diff --name-only 7d4a2a1f13d4dad590e2ec5e7f206aeee06db12e HEAD | tee /tmp/changed
           while IFS= read -r p; do
             case "$p" in
-              package/thingino-ha/*|package/thingino-webui/*|package/thingino-sysupgrade/files/sysupgrade|overlay/etc/cfg-backup.list|.github/workflows/alixercam-ciao.yml) ;;
+              package/thingino-mosquitto-20x/thingino-mosquitto-20x.hash|package/thingino-ha/*|package/thingino-webui/*|package/thingino-sysupgrade/files/sysupgrade|overlay/etc/cfg-backup.list|.github/workflows/alixercam-ciao.yml) ;;
               *) echo "Unexpected change: $p"; exit 1 ;;
             esac
           done </tmp/changed
@@ -58,7 +58,15 @@ jobs:
           rm -rf /tmp/dl-cache
           f=$(find "$BR2_DL_DIR" -name mosquitto-2.0.23.tar.gz -type f -print -quit)
           test -n "$f"
-          echo "47d66fc98d9f8714bdc700dfe690dbe80c9fbe93c00a21b04dc61d00e1667b34  $f" | sha256sum -c -
+          echo "dc815cbd9f27db2fa7fcb06390f7ec1d65b5300827f4c1c7402e62ce9cfd5660  $f" | sha256sum -c -
+          export GNUPGHOME=$(mktemp -d)
+          key=A0D6EEA1DCAE49A635A3B2F0779B22DFB3E717B7
+          curl -fsSL --retry 3 "https://keys.openpgp.org/vks/v1/by-fingerprint/$key" -o "$GNUPGHOME/key.asc"
+          gpg --batch --import "$GNUPGHOME/key.asc"
+          gpg --batch --with-colons --fingerprint "$key" | grep -F "$key"
+          curl -fsSL --retry 3 https://mosquitto.org/files/source/mosquitto-2.0.23.tar.gz.asc -o "$GNUPGHOME/source.asc"
+          gpg --batch --verify "$GNUPGHOME/source.asc" "$f"
+          rm -rf "$GNUPGHOME"
           f=$(find "$BR2_DL_DIR" -name wireguard-linux-compat-1.0.20220627.tar.xz -type f -print -quit)
           test -n "$f"
           echo "362d412693c8fe82de00283435818d5c5def7f15e2433a07a9fe99d0518f63c0  $f" | sha256sum -c -
