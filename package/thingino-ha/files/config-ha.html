@@ -63,6 +63,18 @@
                   <input type="checkbox" id="ha_mqtt_use_ssl" class="form-check-input" role="switch">
                   <label for="ha_mqtt_use_ssl" class="form-check-label">Use SSL/TLS</label>
                 </p>
+                <div class="mb-3">
+                  <label for="mqtt_ca_file">MQTT CA certificate (PEM)</label>
+                  <input type="file" id="mqtt_ca_file" accept=".pem,.crt,.cer" class="form-control">
+                  <small id="mqtt_ca_status" role="status">Checking CA...</small>
+                  <div class="mt-2">
+                    <button type="button" class="btn btn-outline-secondary" id="mqtt_ca_upload">Import CA</button>
+                    <button type="button" class="btn btn-outline-secondary" id="mqtt_ca_remove">Use system CA</button>
+                    <button type="button" class="btn btn-outline-secondary" id="mqtt_test">Test saved MQTT settings</button>
+                    <button type="button" class="btn btn-outline-secondary" id="mqtt_discovery">Republish Discovery</button>
+                  </div>
+                  <small id="mqtt_diag" role="status">Save MQTT settings before testing. Upload CA certificates only, never private keys.</small>
+                </div>
                 <p class="form-switch d-none" id="ha_mqtt_tls_skip_verify_row">
                   <input type="checkbox" id="ha_mqtt_tls_skip_verify" class="form-check-input" role="switch">
                   <label for="ha_mqtt_tls_skip_verify" class="form-check-label">Skip TLS certificate verification</label>
