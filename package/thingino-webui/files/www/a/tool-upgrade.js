@@ -187,12 +187,12 @@
     setButtonBusy(uploadButton, true);
     clearAlerts();
     showBusy("Uploading firmware...");
-    const firmware = firmwareInput.files[0];
+    const formData = new FormData();
+    formData.append("firmware", firmwareInput.files[0]);
     try {
       const response = await fetch(API_URL, {
         method: "POST",
-        headers: { "Content-Type": "application/octet-stream" },
-        body: firmware,
+        body: formData,
       });
       const payload = await response.json();
       if (!response.ok || payload.error) {

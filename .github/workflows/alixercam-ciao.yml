@@ -18,7 +18,7 @@ jobs:
       - name: Install official build dependencies
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends build-essential bc cmake cpio curl ca-certificates file git make gawk jq p7zip-full procps rsync tzdata u-boot-tools unzip wget nodejs python3 gnupg
+          apt-get install -y --no-install-recommends build-essential bc cmake cpio curl ca-certificates file git make gawk jq p7zip-full procps rsync tzdata u-boot-tools unzip wget nodejs python3 gnupg squashfs-tools
       - uses: actions/checkout@v5
         with:
           submodules: true
@@ -32,7 +32,7 @@ jobs:
           git diff --name-only 7d4a2a1f13d4dad590e2ec5e7f206aeee06db12e HEAD | tee /tmp/changed
           while IFS= read -r p; do
             case "$p" in
-              package/thingino-mosquitto-20x/thingino-mosquitto-20x.hash|package/thingino-ha/*|package/thingino-webui/*|package/thingino-sysupgrade/files/sysupgrade|overlay/etc/cfg-backup.list|configs/cameras/sonoff_s2_t23n_sc2336_atbm6012bx/prudynt.json|.github/workflows/alixercam-ciao.yml) ;;
+              package/thingino-mosquitto-20x/thingino-mosquitto-20x.hash|package/thingino-ha/*|scripts/alixercam/*|overlay/etc/cfg-backup.list|configs/cameras/sonoff_s2_t23n_sc2336_atbm6012bx/prudynt.json|.github/workflows/alixercam-ciao.yml) ;;
               *) echo "Unexpected change: $p"; exit 1 ;;
             esac
           done </tmp/changed
@@ -40,10 +40,9 @@ jobs:
           sh -n package/thingino-ha/files/ha-daemon
           jq -e '. == {"stream2":{"jpeg_channel":1}}' configs/cameras/sonoff_s2_t23n_sc2336_atbm6012bx/prudynt.json
           sh -n package/thingino-ha/files/json-config-ha.cgi
-          sh -n package/thingino-webui/files/www/x/tool-upgrade.cgi
+          python3 -m py_compile scripts/alixercam/package-firmware.py
           sh -n package/thingino-sysupgrade/files/sysupgrade
           node --check package/thingino-ha/files/config-ha.js
-          node --check package/thingino-webui/files/www/a/tool-upgrade.js
       - name: Restore official Thingino source cache
         shell: bash
         run: |
@@ -108,9 +107,22 @@ jobs:
           test "$(stat -c%s "$dir/thingino-$BOARD.bin")" = 16777216
           mkdir -p artifacts
           cp "$dir/thingino-$BOARD.bin" artifacts/
+          python3 scripts/alixercam/package-firmware.py "artifacts/thingino-$BOARD.bin" artifacts
+          rootfs=artifacts/alixercam-rootfs.squashfs
+          unsquashfs -s "$rootfs"
+          unsquashfs -cat "$rootfs" etc/os-release | grep -Fx "IMAGE_ID=$BOARD"
+          unsquashfs -cat "$rootfs" etc/prudynt.json | jq -e '.stream2.jpeg_channel == 1 and .stream2.enabled == true and .stream3.enabled == false'
+          for pair in 'var/www/x/json-config-ha.cgi:json-config-ha.cgi' 'usr/sbin/ha-daemon:ha-daemon' 'usr/share/ha-common:ha-common'; do
+            target=${pair%%:*}
+            source=${pair#*:}
+            unsquashfs -cat "$rootfs" "$target" > /tmp/alixercam-check
+            cmp /tmp/alixercam-check "package/thingino-ha/files/$source"
+          done
+          unsquashfs -cat "$rootfs" usr/sbin/sysupgrade > /tmp/alixercam-check || unsquashfs -cat "$rootfs" sbin/sysupgrade > /tmp/alixercam-check
+          cmp /tmp/alixercam-check package/thingino-sysupgrade/files/sysupgrade
           if [ -f "$dir/thingino-$BOARD-update.bin" ]; then cp "$dir/thingino-$BOARD-update.bin" artifacts/; fi
           git rev-parse HEAD > artifacts/commit.txt
-          (cd artifacts && sha256sum *.bin > SHA256SUMS)
+          (cd artifacts && sha256sum *.bin *.squashfs firmware-manifest.json commit.txt > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
           name: alixercam-ciao-cam-s2
