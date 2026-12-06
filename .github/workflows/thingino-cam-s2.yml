@@ -33,7 +33,7 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - uses: actions/checkout@v5
         with:
-          ref: 9d114617205b23b4621c2098adccbed1fcad748b
+          ref: 1d7d2fdb9e92845b25f0bd93887fc82f846b98bb
           submodules: recursive
           fetch-depth: 1
           persist-credentials: false
