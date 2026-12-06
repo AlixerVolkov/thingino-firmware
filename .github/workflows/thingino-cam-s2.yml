@@ -1,0 +1,98 @@
+name: Build Thingino SONOFF CAM-S2 MQTT
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - master
+    paths:
+      - '.github/workflows/thingino-cam-s2.yml'
+permissions:
+  contents: read
+concurrency:
+  group: thingino-cam-s2-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  firmware:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    container:
+      image: debian:forky
+    defaults:
+      run:
+        shell: bash
+    env:
+      BOARD: sonoff_s2_t23n_sc2336_atbm6012bx
+      WORKFLOW: '1'
+      PRISTINE: '1'
+      CCACHE_MAXSIZE: 1G
+    steps:
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends autoconf build-essential bc bison cmake cpio curl ca-certificates ccache dosfstools file flex git make gawk jq lzop m4 mtools p7zip-full parted perl python3 python3-gmpy2 python3-setuptools python3-jsonschema procps rsync tzdata u-boot-tools unzip wget libgmp-dev libncurses-dev squashfs-tools swig python3-dev libssl-dev libusb-1.0-0-dev nodejs
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/checkout@v5
+        with:
+          ref: 9d114617205b23b4621c2098adccbed1fcad748b
+          submodules: recursive
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify target and MQTT scripts
+        run: |
+          set -euo pipefail
+          cfg="configs/cameras/$BOARD/${BOARD}_defconfig"
+          grep -Fx 'FLASH_SIZE_MB=16' "$cfg"
+          grep -Fx 'BR2_PACKAGE_WIFI_ATBM6012BX=y' "$cfg"
+          grep -Fx 'BR2_SENSOR_1_NAME="sc2336"' "$cfg"
+          h=package/thingino-ha/files
+          for p in ha-common ha-daemon json-config-ha.cgi S93ha; do sh -n "$h/$p"; done
+          node --check "$h/config-ha.js"
+          grep -Fx '/etc/ha-mqtt-ca.pem' overlay/etc/cfg-backup.list
+          grep -F 'HA_MQTT_SSL" != "true"' "$h/ha-common"
+          grep -F 'HA_MQTT_SSL" != "true"' "$h/ha-daemon"
+          grep -F 'mqtt-publish-failed' "$h/ha-daemon"
+          grep -F -- '--check-ca' "$h/json-config-ha.cgi"
+          grep -F -- '--cafile /etc/ha-mqtt-ca.pem' "$h/ha-common"
+          git submodule status
+      - name: Build candidate firmware
+        run: |
+          set -o pipefail
+          make fast 2>&1 | tee "$GITHUB_WORKSPACE/thingino-s2-build.log"
+      - name: Verify candidate image and packaged files
+        run: |
+          set -euo pipefail
+          mapfile -t images < <(find -L output -type f -name "thingino-${BOARD}.bin")
+          test "${#images[@]}" -eq 1
+          fw="${images[0]}"
+          imgdir="$(dirname "$fw")"
+          test "$(stat -Lc %s "$fw")" -eq 16777216
+          (cd "$imgdir" && sha256sum --check --strict "thingino-${BOARD}.bin.sha256sum")
+          unsquashfs -d /tmp/cam-s2-root "$imgdir/rootfs.squashfs" >/dev/null
+          root=/tmp/cam-s2-root
+          for p in usr/share/ha-common usr/sbin/ha-daemon usr/sbin/ha-mqtt-pubd etc/init.d/S93ha var/www/config-ha.html var/www/a/config-ha.js var/www/x/json-config-ha.cgi etc/cfg-backup.list; do
+            test -s "$root/$p"
+          done
+          grep -Fx '/etc/ha-mqtt-ca.pem' "$root/etc/cfg-backup.list"
+          grep -F 'mqtt_ca_file' "$root/var/www/config-ha.html"
+          grep -F 'mqtt-publish-failed' "$root/usr/sbin/ha-daemon"
+          mkdir -p dist
+          cp -L "$fw" dist/
+          cp "$imgdir/${BOARD}.md" dist/PARTITIONS.md
+          cp "$imgdir/rootfs.squashfs" dist/rootfs.squashfs
+          printf 'Board: %s\nCommit: %s\nFlash: 16 MiB per board config\nPhysical camera layout and runtime test: pending\nCANDIDATE - do not flash before verifying installed IMAGE_ID and MTD layout.\n' "$BOARD" "$(git rev-parse HEAD)" > dist/BUILD-INFO.txt
+          (cd dist && sha256sum *.bin rootfs.squashfs > SHA256SUMS && sha256sum -c SHA256SUMS)
+      - name: Upload candidate for review
+        uses: actions/upload-artifact@v7.0.0
+        with:
+          name: cam-s2-mqtt-candidate-${{ github.run_id }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v7.0.0
+        with:
+          name: cam-s2-build-log-${{ github.run_id }}
+          path: thingino-s2-build.log
+          if-no-files-found: ignore
+          retention-days: 7
